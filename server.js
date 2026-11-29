@@ -5,6 +5,70 @@ const path = require("path");
 const crypto = require("crypto");
 
 const app = express();
+
+const { Pool } = require("pg");
+const db = process.env.DATABASE_URL ? new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false
+}) : null;
+const CUSTOMER_COOKIE = "px_customer";
+const CUSTOMER_TTL = 7 * 24 * 60 * 60;
+const customerLoginBuckets = new Map();
+function customerConfigured(){ return Boolean(db && SESSION_SECRET.length >= 32); }
+function customerToken(id){
+  const payload=Buffer.from(JSON.stringify({id,exp:Math.floor(Date.now()/1000)+CUSTOMER_TTL})).toString("base64url");
+  return payload+"."+sign(payload);
+}
+function customerSession(req){
+  if(!customerConfigured())return null;
+  const token=readCookie(req,CUSTOMER_COOKIE),split=token.lastIndexOf(".");
+  if(split<1)return null;
+  const payload=token.slice(0,split),signature=token.slice(split+1);
+  if(!safeEqual(signature,sign(payload)))return null;
+  try{const p=JSON.parse(Buffer.from(payload,"base64url").toString("utf8"));return p.exp>Math.floor(Date.now()/1000)?p.id:null;}catch(_){return null;}
+}
+function setCustomerCookie(res,id){
+  res.cookie(CUSTOMER_COOKIE,customerToken(id),{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"strict",path:"/",maxAge:CUSTOMER_TTL*1000});
+}
+function hashPassword(password,salt){
+  return new Promise((resolve,reject)=>crypto.scrypt(password,salt,64,(err,key)=>err?reject(err):resolve(key.toString("hex"))));
+}
+async function verifyPassword(password,stored){
+  const parts=String(stored).split(":");if(parts.length!==2)return false;
+  const hash=await hashPassword(password,parts[0]);return safeEqual(hash,parts[1]);
+}
+async function initCustomerTables(){
+ if(!db)return;
+ await db.query(`CREATE TABLE IF NOT EXISTS customers(
+ id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ email TEXT NOT NULL,
+ email_normalized TEXT GENERATED ALWAYS AS (lower(trim(email))) STORED,
+ display_name VARCHAR(80) NOT NULL,
+ password_hash TEXT NOT NULL,
+ account_status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK(account_status IN ('active','suspended','closed')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ last_login_at TIMESTAMPTZ,
+ CONSTRAINT customers_email_normalized_unique UNIQUE(email_normalized)
+)`);
+ await db.query(`CREATE TABLE IF NOT EXISTS customer_subscriptions(
+ id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, customer_id BIGINT NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
+ plan_code VARCHAR(24) NOT NULL CHECK(plan_code IN ('premium_monthly','premium_yearly')),
+ status VARCHAR(16) NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','active','expired','cancelled','failed')),
+ started_at TIMESTAMPTZ, expires_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ CHECK((status='active' AND started_at IS NOT NULL AND expires_at IS NOT NULL AND expires_at>started_at) OR status<>'active')
+)`);
+ await db.query(`CREATE INDEX IF NOT EXISTS customer_subscriptions_customer_status_idx ON customer_subscriptions(customer_id,status,expires_at DESC)`);
+ await db.query(`CREATE TABLE IF NOT EXISTS payment_transactions(
+ id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, customer_id BIGINT NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
+ subscription_id BIGINT REFERENCES customer_subscriptions(id) ON DELETE RESTRICT,
+ provider VARCHAR(20) NOT NULL DEFAULT 'paystack' CHECK(provider IN ('paystack')),
+ provider_reference VARCHAR(100) NOT NULL UNIQUE, amount_minor BIGINT NOT NULL CHECK(amount_minor>0),
+ currency CHAR(3) NOT NULL DEFAULT 'NGN', status VARCHAR(16) NOT NULL DEFAULT 'initialized' CHECK(status IN ('initialized','verified','failed','refunded')),
+ verified_at TIMESTAMPTZ, provider_payload JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`);
+ await db.query(`CREATE INDEX IF NOT EXISTS payment_transactions_customer_created_idx ON payment_transactions(customer_id,created_at DESC)`);
+}
+
 const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.TWELVE_DATA_API_KEY;
 const ACCESS_PASSWORD = process.env.PIPORA_ACCESS_PASSWORD || "";
@@ -113,11 +177,42 @@ app.post("/api/auth/logout", (req, res) => {
   res.json({ ok: true });
 });
 
+
+app.get("/customer",(_req,res)=>res.sendFile(path.join(__dirname,"public","customer.html")));
+app.get("/api/customer/status",async(req,res)=>{
+ res.set("Cache-Control","no-store");
+ const id=customerSession(req);if(!id)return res.json({authenticated:false});
+ try{const r=await db.query("SELECT id,display_name,email,account_status,created_at FROM customers WHERE id=$1",[id]);if(!r.rowCount||r.rows[0].account_status!=="active")return res.json({authenticated:false});res.json({authenticated:true,customer:r.rows[0]});}catch(e){res.status(503).json({error:"Customer account service unavailable."});}
+});
+app.post("/api/customer/register",async(req,res)=>{
+ res.set("Cache-Control","no-store");if(!isSameOrigin(req))return res.status(403).json({error:"Request origin rejected."});
+ if(!customerConfigured())return res.status(503).json({error:"Customer service is not configured."});
+ const name=String(req.body?.name||"").trim(),email=String(req.body?.email||"").trim().toLowerCase(),password=typeof req.body?.password==="string"?req.body.password:"";
+ if(name.length<2||name.length>80)return res.status(400).json({error:"Name must be 2 to 80 characters."});
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)return res.status(400).json({error:"Enter a valid email address."});
+ if(password.length<10||password.length>128)return res.status(400).json({error:"Password must be at least 10 characters."});
+ try{
+  const salt=crypto.randomBytes(16).toString("hex"),hash=await hashPassword(password,salt);
+  const r=await db.query("INSERT INTO customers(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id,display_name,email,account_status",[email,name,salt+":"+hash]);
+  setCustomerCookie(res,r.rows[0].id);res.status(201).json({ok:true,customer:r.rows[0]});
+ }catch(e){if(e.code==="23505")return res.status(409).json({error:"An account with this email already exists."});console.error("Customer registration error",e.message);res.status(500).json({error:"Could not create account."});}
+});
+app.post("/api/customer/login",async(req,res)=>{
+ res.set("Cache-Control","no-store");if(!isSameOrigin(req))return res.status(403).json({error:"Request origin rejected."});
+ if(!customerConfigured())return res.status(503).json({error:"Customer service is not configured."});
+ const ip=req.ip||"unknown",now=Date.now();let b=customerLoginBuckets.get(ip);if(!b||now-b.startedAt>15*60*1000)b={startedAt:now,count:0};b.count++;customerLoginBuckets.set(ip,b);if(b.count>8)return res.status(429).json({error:"Too many attempts. Try again in 15 minutes."});
+ const email=String(req.body?.email||"").trim().toLowerCase(),password=typeof req.body?.password==="string"?req.body.password:"";
+ try{const r=await db.query("SELECT id,password_hash,account_status FROM customers WHERE email_normalized=$1",[email]);if(!r.rowCount||r.rows[0].account_status!=="active"||!(await verifyPassword(password,r.rows[0].password_hash)))return res.status(401).json({error:"Email or password not recognised."});
+ await db.query("UPDATE customers SET last_login_at=NOW(),updated_at=NOW() WHERE id=$1",[r.rows[0].id]);customerLoginBuckets.delete(ip);setCustomerCookie(res,r.rows[0].id);res.json({ok:true});
+ }catch(e){console.error("Customer login error",e.message);res.status(500).json({error:"Could not sign in."});}
+});
+app.post("/api/customer/logout",(req,res)=>{if(!isSameOrigin(req))return res.status(403).json({error:"Request origin rejected."});res.clearCookie(CUSTOMER_COOKIE,{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"strict",path:"/"});res.json({ok:true});});
+
 // Only the standalone sign-in page and authentication endpoints are public.
 // All app pages, static assets and market-data APIs require a valid signed session.
 app.get("/login", (_req, res) => res.sendFile(path.join(__dirname, "public", "login.html")));
 app.use((req, res, next) => {
-  if (req.path === "/api/auth/login" || req.path === "/api/auth/status" || req.path === "/api/auth/logout") return next();
+  if (req.path.startsWith("/api/customer/") || req.path === "/customer" || req.path === "/api/auth/login" || req.path === "/api/auth/status" || req.path === "/api/auth/logout") return next();
   if (!authConfigured()) {
     return res.status(503).send("PIPORA GOLD owner access is not configured. Add PIPORA_ACCESS_PASSWORD and PIPORA_SESSION_SECRET in Render environment variables, then redeploy.");
   }
@@ -202,6 +297,7 @@ app.get("/api/price", async (req, res) => {
 });
 
 app.get("*", (_req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
+initCustomerTables().catch(e=>{console.error("Customer database initialization failed:",e.message);});
 app.listen(PORT, () => {
   console.log("PIPORA GOLD running on port " + PORT);
   console.log("Twelve Data key configured: " + Boolean(API_KEY));
