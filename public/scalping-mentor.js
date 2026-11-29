@@ -219,7 +219,16 @@
       reasons.push(sweep?sweep.description:"No recent 5M liquidity sweep confirmed.");
       reasons.push(mss?(mss.side+" 5M market-structure shift: close broke a prior confirmed swing.":"No 5M market-structure shift confirmed after a sweep."));
       reasons.push(fvg?(fvg.side?fvg.side+" FVG detected.":"5M fair value gap detected."):"No recent 5M FVG found in the scan window.");
-      let decision="WAIT",tone="wait",explanation="The complete scalping sequence is not present. Wait for a clear liquidity event, a 5M structure shift and a usable imbalance; do not force a trade.";
+      // Always show the clearest directional call when 5M control is decisive.
+      // Keep entry readiness separate: a BUY/SELL bias is not permission to chase price.
+      let decision="WAIT",tone="wait",explanation="No side has enough evidence yet. Wait for clearer market control.";
+      if(control.side==="BUY"){
+        decision="BUY BIAS";tone="buy";
+        explanation="Buyers currently have the stronger 5M pressure. Look for a pullback and bullish confirmation; do not buy an extended candle.";
+      }else if(control.side==="SELL"){
+        decision="SELL BIAS";tone="sell";
+        explanation="Sellers currently have the stronger 5M pressure. Look for a retest and bearish confirmation; do not sell an extended candle.";
+      }
       const side=sweep?.side;
       const higherOpposes=(side==="BUY"&&(b4==="BEARISH"||b1==="BEARISH"))||(side==="SELL"&&(b4==="BULLISH"||b1==="BULLISH"));
       const setupOpposes=(side==="BUY"&&b15==="BEARISH")||(side==="SELL"&&b15==="BULLISH");
