@@ -30,6 +30,13 @@
       .mentor-frame small,.mentor-frame span{display:block;color:#8e9aaa;font-size:10px}
       .mentor-frame strong{display:block;font-size:16px;margin:8px 0;overflow-wrap:anywhere}
       .mentor-frame em{font-style:normal;color:#9ba8b8;font-size:10px}
+      .mentor-control{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 12px}
+      .mentor-control-card{padding:14px;background:#0a1017;border:1px solid #27323f;border-radius:10px}
+      .mentor-control-card small{display:block;color:#9ba8b8;font-size:10px;letter-spacing:1px}
+      .mentor-control-card strong{display:block;font-size:17px;margin:7px 0}
+      .mentor-control-card p{font-size:11px;line-height:1.55;color:#b5c0cc;margin:0}
+      .mentor-control-card[data-side="buy"]{border-color:#258866}
+      .mentor-control-card[data-side="sell"]{border-color:#a34352}
       .mentor-verdict{padding:15px;background:#0a1017;border:1px solid #27323f;border-radius:10px}
       .mentor-verdict[data-tone="buy"]{border-color:#258866}
       .mentor-verdict[data-tone="sell"]{border-color:#a34352}
@@ -44,7 +51,7 @@
       .mentor-levels small{font-size:10px;color:#8e9aaa}
       .mentor-levels b{font-size:13px;margin-top:6px;overflow-wrap:anywhere}
       .mentor-foot{font-size:10px;color:#8995a5;line-height:1.6;margin-top:12px}
-      @media(max-width:700px){.mentor-frames{grid-template-columns:repeat(2,minmax(0,1fr))}.mentor-levels{grid-template-columns:1fr}}
+      @media(max-width:700px){.mentor-frames{grid-template-columns:repeat(2,minmax(0,1fr))}.mentor-levels{grid-template-columns:1fr}.mentor-control{grid-template-columns:1fr}}
     `;
     document.head.appendChild(style);
   }
@@ -60,6 +67,10 @@
         <div class="mentor-frame"><small>1H · STRUCTURE</small><strong id="mentor1h">WAITING</strong><span id="mentor1hNote">Intraday context</span></div>
         <div class="mentor-frame"><small>15M · SETUP</small><strong id="mentor15min">WAITING</strong><span id="mentor15minNote">Premium / discount</span></div>
         <div class="mentor-frame"><small>5M · ENTRY</small><strong id="mentor5min">WAITING</strong><span id="mentor5minNote">Sweep + MSS + FVG</span></div>
+      </div>
+      <div class="mentor-control">
+        <div id="mentorControlCard" class="mentor-control-card" data-side="neutral"><small>5M BUYER / SELLER CONTROL</small><strong id="mentorControl">WAITING FOR DATA</strong><p id="mentorControlNote">PIPORA will measure recent candle pressure and short-term structure.</p></div>
+        <div id="mentorEntryCard" class="mentor-control-card" data-side="neutral"><small>ENTRY READINESS</small><strong id="mentorEntryStatus">NOT ASSESSED</strong><p id="mentorEntryNote">Direction and entry timing are assessed separately. No chasing extended candles.</p></div>
       </div>
       <div id="mentorVerdict" class="mentor-verdict" data-tone="wait"><small>SCALPING MENTOR DECISION</small><strong id="mentorDecision">WAIT FOR DATA</strong><p id="mentorExplanation">PIPORA will inspect completed candles and explain which ICT-style conditions are present.</p><ul id="mentorReasons" class="mentor-list"><li>No setup has been assessed yet.</li></ul></div>
       <div class="mentor-levels"><div><small>Potential entry zone</small><b id="mentorEntry">—</b></div><div><small>Invalidation / stop reference</small><b id="mentorStop">—</b></div><div><small>Illustrative 2R target</small><b id="mentorTarget">—</b></div></div>
@@ -114,6 +125,34 @@
     const down=h.at(-1).p<h.at(-2).p&&l.at(-1).p<l.at(-2).p;
     return up?"BULLISH":down?"BEARISH":"RANGING";
   }
+  // Fast directional read: recent closed-candle pressure plus short-term structure.
+  // This is a bias, not a standalone instruction to enter a trade.
+  function marketControl(data){
+    const rows=data.slice(-8);
+    if(rows.length<8)return{side:"NEUTRAL",score:0,detail:"Not enough recent candles to measure control."};
+    let pressure=0,bodyTotal=0,rangeTotal=0;
+    for(const c of rows){
+      const range=Math.max(c.high-c.low,1e-9),body=c.close-c.open;
+      const closeLocation=(c.close-c.low)/range;
+      const bodyStrength=Math.min(1,Math.abs(body)/range);
+      pressure+=(body>=0?1:-1)*(0.35+bodyStrength*0.65);
+      pressure+=(closeLocation-0.5)*0.8;
+      bodyTotal+=body;rangeTotal+=range;
+    }
+    const recent=rows.slice(-4),prior=rows.slice(0,4);
+    const recentHigh=Math.max(...recent.map(c=>c.high)),priorHigh=Math.max(...prior.map(c=>c.high));
+    const recentLow=Math.min(...recent.map(c=>c.low)),priorLow=Math.min(...prior.map(c=>c.low));
+    const structureUp=recentHigh>priorHigh&&recentLow>priorLow;
+    const structureDown=recentHigh<priorHigh&&recentLow<priorLow;
+    const displacement=rangeTotal?bodyTotal/rangeTotal:0;
+    let score=pressure/8;
+    if(structureUp)score+=0.28;
+    if(structureDown)score-=0.28;
+    score+=displacement*0.35;
+    if(score>=0.22)return{side:"BUY",score,detail:"Recent 5M candles show stronger upward pressure"+(structureUp?" with rising short-term structure":".")};
+    if(score<=-0.22)return{side:"SELL",score,detail:"Recent 5M candles show stronger downward pressure"+(structureDown?" with falling short-term structure":".")};
+    return{side:"NEUTRAL",score,detail:"Buyers and sellers are mixed; no side has clear control yet."};
+  }
   function atr(data){
     const rows=data.slice(-15);if(rows.length<3)return null;let sum=0;
     for(let i=1;i<rows.length;i++)sum+=Math.max(rows[i].high-rows[i].low,Math.abs(rows[i].high-rows[i-1].close),Math.abs(rows[i].low-rows[i-1].close));
@@ -166,6 +205,11 @@
         renderFrame(interval,b,interval==="5min"?"Entry confirmation":interval==="15min"?"Setup context":"Directional context");
       }
       const b4=bias(all["4h"]),b1=bias(all["1h"]),b15=bias(all["15min"]),d5=all["5min"],last=d5.at(-1),sweep=findSweep(d5);
+      const control=marketControl(d5);
+      const controlCard=$("mentorControlCard");
+      controlCard.dataset.side=control.side==="BUY"?"buy":control.side==="SELL"?"sell":"neutral";
+      $("mentorControl").textContent=control.side==="BUY"?"BUYERS IN CONTROL":control.side==="SELL"?"SELLERS IN CONTROL":"BALANCED / UNCLEAR";
+      $("mentorControlNote").textContent=control.detail+" This describes pressure, not a guaranteed trade."
       const mss=sweep?findMss(d5,sweep):null,fvg=sweep?findFvg(d5,sweep.side):null,range15=all["15min"].slice(-20);
       const hi=Math.max(...range15.map(c=>c.high)),lo=Math.min(...range15.map(c=>c.low)),mid=(hi+lo)/2;
       const zone=last.close>=mid?"PREMIUM":"DISCOUNT";
@@ -196,6 +240,17 @@
       }
       if(sweep&&side==="BUY"&&!correctHalf)reasons.push("Caution: bullish idea is not in the 15M discount half.");
       if(sweep&&side==="SELL"&&!correctHalf)reasons.push("Caution: bearish idea is not in the 15M premium half.");
+      const entryCard=$("mentorEntryCard");
+      if(decision.startsWith("BUY")){
+        entryCard.dataset.side="buy";$("mentorEntryStatus").textContent="BUY SETUP FORMING";
+        $("mentorEntryNote").textContent="Wait for the planned retracement and a fresh 5M bullish confirmation before considering entry.";
+      }else if(decision.startsWith("SELL")){
+        entryCard.dataset.side="sell";$("mentorEntryStatus").textContent="SELL SETUP FORMING";
+        $("mentorEntryNote").textContent="Wait for the planned retest and a fresh 5M bearish confirmation before considering entry.";
+      }else{
+        entryCard.dataset.side="neutral";$("mentorEntryStatus").textContent=control.side==="BUY"?"WAIT — BULLISH BIAS":control.side==="SELL"?"WAIT — BEARISH BIAS":"WAIT — NO CLEAR EDGE";
+        $("mentorEntryNote").textContent=control.side==="BUY"?"Buyers have pressure, but entry confirmation is not ready. Avoid chasing price.":control.side==="SELL"?"Sellers have pressure, but entry confirmation is not ready. Avoid chasing price.":"No clean directional edge and entry confirmation yet.";
+      }
       $("mentorVerdict").dataset.tone=tone;$("mentorDecision").textContent=decision;$("mentorExplanation").textContent=explanation;
       const list=$("mentorReasons");reasons.forEach(reason=>{const li=document.createElement("li");li.textContent=reason;list.appendChild(li);});
       $("mentorUpdated").textContent="Scanned "+market+" · "+new Date().toLocaleString("en-NG",{timeZone:"Africa/Lagos"})+" · only completed candles used. Spread, news and broker execution still need checking.";
