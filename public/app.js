@@ -604,30 +604,46 @@ function analyzeMarket() {
 
 function evaluateSetup(d) {
   const {last,ema9,ema21,rsi,trend,bos,trendConfirmed,emaAligned,priceAboveFastEma,atr,structure}=d;
-  const isGold=selectedMarket==="XAUUSD",range=last.high-last.low;
+  const closes=candles.map(c=>c.close), recent=candles.slice(-4);
+  const isGold=selectedMarket==="XAUUSD", range=last.high-last.low;
   const volatilityUsable=Number.isFinite(atr)&&atr>0&&range<=atr*(isGold?2.8:2.5);
-  const bullishRsi=rsi!==null&&rsi>=52&&rsi<=68,bearishRsi=rsi!==null&&rsi>=32&&rsi<=48;
+  const bullishRsi=rsi!==null&&rsi>=50&&rsi<75, bearishRsi=rsi!==null&&rsi>25&&rsi<=50;
+  const candleBull=last.close>last.open, candleBear=last.close<last.open;
+  const recentUp=recent.filter(c=>c.close>c.open).length>=2;
+  const recentDown=recent.filter(c=>c.close<c.open).length>=2;
+  const momentumBull=candleBull&&recentUp&&last.close>closes[closes.length-2];
+  const momentumBear=candleBear&&recentDown&&last.close<closes[closes.length-2];
+  const bullBias=(ema9>ema21&&last.close>=ema9)||(trend==="BULLISH"&&last.close>ema21);
+  const bearBias=(ema9<ema21&&last.close<=ema9)||(trend==="BEARISH"&&last.close<ema21);
+  const bullChecks=[bullBias,ema9>ema21,priceAboveFastEma,momentumBull,bullishRsi,bos==="BULLISH"||trend==="BULLISH",volatilityUsable];
+  const bearChecks=[bearBias,ema9<ema21,!priceAboveFastEma,momentumBear,bearishRsi,bos==="BEARISH"||trend==="BEARISH",volatilityUsable];
+  const bullScore=bullChecks.filter(Boolean).length,bearScore=bearChecks.filter(Boolean).length;
   const checks=[
-    {label:"Directional structure",pass:trend==="BULLISH"||trend==="BEARISH",detail:trend},
-    {label:"EMA 9/21 alignment",pass:emaAligned,detail:ema9>ema21?"EMA 9 above EMA 21":"EMA 9 below EMA 21"},
-    {label:"Price vs EMA 9",pass:trend==="BULLISH"?priceAboveFastEma:trend==="BEARISH"?!priceAboveFastEma:false,detail:priceAboveFastEma?"Above EMA 9":"Below EMA 9"},
-    {label:"RSI momentum",pass:trend==="BULLISH"?bullishRsi:trend==="BEARISH"?bearishRsi:false,detail:rsi===null?"Unavailable":rsi.toFixed(2)},
-    {label:"Break of structure",pass:bos===trend&&(trend==="BULLISH"||trend==="BEARISH"),detail:bos},
-    {label:"ATR volatility filter",pass:volatilityUsable,detail:volatilityUsable?"Within filter":"Wide candle / ATR unavailable"}
+    {label:"Directional bias",pass:bullScore>bearScore?bullBias:bearBias,detail:bullBias?"BUYERS":bearBias?"SELLERS":"Mixed"},
+    {label:"EMA 9/21",pass:emaAligned,detail:ema9>ema21?"9 above 21":"9 below 21"},
+    {label:"Price vs EMA 9",pass:priceAboveFastEma,detail:priceAboveFastEma?"Above":"Below"},
+    {label:"Recent candle momentum",pass:momentumBull||momentumBear,detail:momentumBull?"Bullish momentum":momentumBear?"Bearish momentum":"Weak/unclear"},
+    {label:"RSI",pass:bullishRsi||bearishRsi,detail:rsi===null?"Unavailable":rsi.toFixed(1)},
+    {label:"Structure/BOS",pass:bos!=="NOT CONFIRMED",detail:bos==="NOT CONFIRMED"?trend:bos},
+    {label:"Volatility",pass:volatilityUsable,detail:volatilityUsable?"Usable":"Wide candle / ATR unavailable"}
   ];
-  const score=checks.filter(x=>x.pass).length;
-  let decision="WAIT",explanation="Conditions are mixed. Wait for stronger confirmation; no trade candidate is active.";
-  if(trendConfirmed&&bos==="BULLISH"&&trend==="BULLISH"&&score>=5&&bullishRsi&&priceAboveFastEma&&ema9>ema21&&volatilityUsable){
-    decision="BUY CANDIDATE";explanation="Bullish structure, EMA alignment, price position, RSI and a bullish candle close beyond the latest confirmed swing meet the rule filters. Wait for a retest and check spread, news and risk.";
-  }else if(trendConfirmed&&bos==="BEARISH"&&trend==="BEARISH"&&score>=5&&bearishRsi&&!priceAboveFastEma&&ema9<ema21&&volatilityUsable){
-    decision="SELL CANDIDATE";explanation="Bearish structure, EMA alignment, price position, RSI and a bearish candle close beyond the latest confirmed swing meet the rule filters. Wait for a retest and check spread, news and risk.";
+  let decision="WAIT",explanation="No clear edge yet. Wait for momentum and direction to agree; avoid chasing a move.";
+  if(bullScore>=5&&bullBias&&momentumBull&&volatilityUsable&&range<=atr*1.8){
+    decision="BUY";explanation="Buyers currently have the stronger short-term evidence. Check for a pullback/retest near a fast EMA or broken level, spread, news and risk before considering an entry.";
+  }else if(bearScore>=5&&bearBias&&momentumBear&&volatilityUsable&&range<=atr*1.8){
+    decision="SELL";explanation="Sellers currently have the stronger short-term evidence. Check for a pullback/retest near a fast EMA or broken level, spread, news and risk before considering an entry.";
+  }else if(bullBias&&bullScore>=4){
+    explanation="Bullish bias is forming, but entry confirmation is incomplete. Wait for a pullback/retest and stronger momentum.";
+  }else if(bearBias&&bearScore>=4){
+    explanation="Bearish bias is forming, but entry confirmation is incomplete. Wait for a pullback/retest and stronger momentum.";
   }
   const badge=getElement("signal");
-  if(badge){badge.textContent=decision;badge.className="signal-badge "+(decision==="BUY CANDIDATE"?"buy":decision==="SELL CANDIDATE"?"sell":"wait");}
-  setText("signalExplanation",explanation);setText("analysisScore",score+" / 6 confluence checks");
+  if(badge){badge.textContent=decision;badge.className="signal-badge "+(decision==="BUY"?"buy":decision==="SELL"?"sell":"wait");}
+  setText("signalExplanation",explanation);
+  setText("analysisScore",Math.max(bullScore,bearScore)+" / 7 directional checks");
   setText("analysisReasons",checks.map(x=>(x.pass?"✓ ":"• ")+x.label+": "+x.detail).join(" · "));
-  if(decision==="BUY CANDIDATE"){const sl=calculateStructuralStop(candles,"BUY",last.close,atr,structure);setText("entry",formatPrice(last.close));setText("stopLoss",formatPrice(sl));setText("takeProfit",formatPrice(last.close+(last.close-sl)*2));}
-  else if(decision==="SELL CANDIDATE"){const sl=calculateStructuralStop(candles,"SELL",last.close,atr,structure);setText("entry",formatPrice(last.close));setText("stopLoss",formatPrice(sl));setText("takeProfit",formatPrice(last.close-(sl-last.close)*2));}
+  if(decision==="BUY"){const sl=calculateStructuralStop(candles,"BUY",last.close,atr,structure);setText("entry",formatPrice(last.close));setText("stopLoss",formatPrice(sl));setText("takeProfit",formatPrice(last.close+(last.close-sl)*1.5));}
+  else if(decision==="SELL"){const sl=calculateStructuralStop(candles,"SELL",last.close,atr,structure);setText("entry",formatPrice(last.close));setText("stopLoss",formatPrice(sl));setText("takeProfit",formatPrice(last.close-(sl-last.close)*1.5));}
   else{setText("entry","--");setText("stopLoss","--");setText("takeProfit","--");}
 }
 
