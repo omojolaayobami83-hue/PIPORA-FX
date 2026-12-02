@@ -261,15 +261,24 @@
       const higherOpposes=(side==="BUY"&&(b4==="BEARISH"||b1==="BEARISH"))||(side==="SELL"&&(b4==="BULLISH"||b1==="BULLISH"));
       const setupOpposes=(side==="BUY"&&b15==="BEARISH")||(side==="SELL"&&b15==="BULLISH");
       const correctHalf=(side==="BUY"?last.close<=mid:last.close>=mid);
-      if(sweep&&mss&&fvg&&mss.side===side&&!higherOpposes&&!setupOpposes&&correctHalf&&retest.confirmed){
+      const candidateEntry=fvg?(fvg.low+fvg.high)/2:NaN;
+      const candidateStop=sweep&&Number.isFinite(atr5)&&atr5>0
+        ?(side==="BUY"?sweep.extreme-atr5*0.15:sweep.extreme+atr5*0.15):NaN;
+      const candidateRisk=Math.abs(candidateEntry-candidateStop);
+      const stopOnCorrectSide=side==="BUY"?candidateStop<fvg?.low:candidateStop>fvg?.high;
+      const riskWithinBounds=Number.isFinite(candidateRisk)&&atr5>0&&candidateRisk>=atr5*0.1&&candidateRisk<=atr5*2.5;
+      const levelsValid=Boolean(fvg&&sweep&&Number.isFinite(candidateEntry)&&Number.isFinite(candidateStop)&&stopOnCorrectSide&&riskWithinBounds);
+      if(sweep&&mss&&fvg&&mss.side===side&&!higherOpposes&&!setupOpposes&&correctHalf&&retest.confirmed&&levelsValid){
         decision=side+" ENTRY CONFIRMED";tone=side==="BUY"?"buy":"sell";
-        explanation="A liquidity sweep, 5M structure shift, post-sweep FVG, aligned higher-timeframe context and completed-candle FVG rejection are present. This is the strongest rule-based entry confirmation PIPORA can identify; it is still not a guarantee. Check spread, news and broker execution before risking money.";
-        const entryLow=fvg.low,entryHigh=fvg.high,entry=(entryLow+entryHigh)/2;
-        const stop=side==="BUY"?sweep.extreme-(atr5||0)*0.15:sweep.extreme+(atr5||0)*0.15;
-        const risk=Math.abs(entry-stop),target=side==="BUY"?entry+2*risk:entry-2*risk;
+        explanation="A liquidity sweep, 5M structure shift, post-sweep FVG, aligned higher-timeframe context and completed-candle FVG rejection are present. Stop distance also passed PIPORA's volatility and direction checks. This is not a guarantee; check spread, news and broker execution.";
+        const entryLow=fvg.low,entryHigh=fvg.high,entry=candidateEntry;
+        const stop=candidateStop,risk=candidateRisk,target=side==="BUY"?entry+2*risk:entry-2*risk;
         $("mentorEntry").textContent=fmt(entryLow,digitsFor(market))+" – "+fmt(entryHigh,digitsFor(market));
         $("mentorStop").textContent=fmt(stop,digitsFor(market));
         $("mentorTarget").textContent=fmt(target,digitsFor(market))+" (2R reference)";
+      }else if(sweep&&mss&&fvg&&retest.confirmed&&!levelsValid){
+        decision="WAIT — INVALID RISK LEVELS";tone="wait";
+        explanation="The pattern appeared, but the proposed stop is on the wrong side of the entry or its distance is outside PIPORA's volatility limits. No entry or target is provided.";
       }else if(sweep&&mss&&fvg&&(higherOpposes||setupOpposes)){
         explanation="A 5M pattern appeared, but the higher-timeframe or 15M context conflicts. Treat it as a countertrend idea and stand aside until context improves.";
       }else if(sweep&&mss&&fvg&&!retest.confirmed){
