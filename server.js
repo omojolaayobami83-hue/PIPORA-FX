@@ -281,6 +281,7 @@ app.get("/api/price", async (req, res) => {
       market, providerSymbol: SYMBOLS[market], interval,
       currency: data.meta && data.meta.currency,
       exchange: data.meta && data.meta.exchange,
+      exchangeTimezone: data.meta && (data.meta.exchange_timezone || data.meta.timezone) || null,
       values, fetchedAt: new Date().toISOString()
     };
     marketCache.set(cacheKey, { savedAt: Date.now(), payload });
