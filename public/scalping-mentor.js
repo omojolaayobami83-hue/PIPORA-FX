@@ -219,7 +219,7 @@
       reasons.push("4H "+b4+" · 1H "+b1+" · 15M "+b15+".");
       reasons.push("15M price is in "+zone+" half of its recent 20-candle range.");
       reasons.push(sweep?sweep.description:"No recent 5M liquidity sweep confirmed.");
-      reasons.push(mss?(mss.side+" 5M market-structure shift: close broke a prior confirmed swing.":"No 5M market-structure shift confirmed after a sweep."));
+      reasons.push(mss ? mss.side+" 5M market-structure shift: close broke a prior confirmed swing." : "No 5M market-structure shift confirmed after a sweep.");
       reasons.push(fvg?(fvg.side?fvg.side+" FVG detected.":"5M fair value gap detected."):"No recent 5M FVG found in the scan window.");
       // Always show the clearest directional call when 5M control is decisive.
       // Keep entry readiness separate: a BUY/SELL bias is not permission to chase price.
