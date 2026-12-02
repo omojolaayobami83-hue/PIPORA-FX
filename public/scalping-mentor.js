@@ -238,7 +238,7 @@
       reasons.push("15M price is in "+zone+" half of its recent 20-candle range.");
       reasons.push(sweep?sweep.description:"No recent 5M liquidity sweep confirmed.");
       reasons.push(mss ? mss.side+" 5M market-structure shift: close broke a prior confirmed swing." : "No 5M market-structure shift confirmed after a sweep.");
-      reasons.push(fvg?(side+" 5M FVG detected.":"5M fair value gap detected."):"No recent 5M FVG found in the scan window.");
+      reasons.push(fvg?(side+" 5M FVG detected."):"No recent 5M FVG found in the scan window.");
       reasons.push(retest.reason);
       // Always show the clearest directional call when 5M control is decisive.
       // Keep entry readiness separate: a BUY/SELL bias is not permission to chase price.
@@ -281,11 +281,11 @@
       if(sweep&&side==="SELL"&&!correctHalf)reasons.push("Caution: bearish idea is not in the 15M premium half.");
       const entryCard=$("mentorEntryCard");
       if(decision.startsWith("BUY")){
-        entryCard.dataset.side="buy";$("mentorEntryStatus").textContent="BUY SETUP FORMING";
-        $("mentorEntryNote").textContent="Wait for the planned retracement and a fresh 5M bullish confirmation before considering entry.";
+        entryCard.dataset.side="buy";$("mentorEntryStatus").textContent=decision.includes("CONFIRMED")?"BUY ENTRY CONFIRMED":"BUY WATCH — NO ENTRY";
+        $("mentorEntryNote").textContent=decision.includes("CONFIRMED")?"5M FVG retest rejection is confirmed on a closed candle. Verify spread, news and risk.":"Directional pressure exists, but the full entry trigger is not confirmed. Wait; do not chase.";
       }else if(decision.startsWith("SELL")){
-        entryCard.dataset.side="sell";$("mentorEntryStatus").textContent="SELL SETUP FORMING";
-        $("mentorEntryNote").textContent="Wait for the planned retest and a fresh 5M bearish confirmation before considering entry.";
+        entryCard.dataset.side="sell";$("mentorEntryStatus").textContent=decision.includes("CONFIRMED")?"SELL ENTRY CONFIRMED":"SELL WATCH — NO ENTRY";
+        $("mentorEntryNote").textContent=decision.includes("CONFIRMED")?"5M FVG retest rejection is confirmed on a closed candle. Verify spread, news and risk.":"Directional pressure exists, but the full entry trigger is not confirmed. Wait; do not chase.";
       }else{
         entryCard.dataset.side="neutral";$("mentorEntryStatus").textContent=control.side==="BUY"?"WAIT — BULLISH BIAS":control.side==="SELL"?"WAIT — BEARISH BIAS":"WAIT — NO CLEAR EDGE";
         $("mentorEntryNote").textContent=control.side==="BUY"?"Buyers have pressure, but entry confirmation is not ready. Avoid chasing price.":control.side==="SELL"?"Sellers have pressure, but entry confirmation is not ready. Avoid chasing price.":"No clean directional edge and entry confirmation yet.";
