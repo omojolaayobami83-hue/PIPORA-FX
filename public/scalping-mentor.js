@@ -178,10 +178,12 @@
     const pivot=p.lows.filter(x=>x.i<sweep.index).at(-1);
     return pivot&&last.close<pivot.p?{side:"SELL",level:pivot.p}:null;
   }
-  function findFvg(data,side){
-    for(let i=data.length-1;i>=Math.max(2,data.length-12);i--){
-      if(side==="BUY"&&data[i].low>data[i-2].high)return{low:data[i-2].high,high:data[i].low};
-      if(side==="SELL"&&data[i].high<data[i-2].low)return{low:data[i].high,high:data[i-2].low};
+  function findFvg(data,side,afterIndex=-1){
+    // Only accept an imbalance formed after the liquidity sweep.
+    const start=Math.max(2,data.length-12,afterIndex+1);
+    for(let i=data.length-1;i>=start;i--){
+      if(side==="BUY"&&data[i].low>data[i-2].high)return{low:data[i-2].high,high:data[i].low,index:i};
+      if(side==="SELL"&&data[i].high<data[i-2].low)return{low:data[i].high,high:data[i-2].low,index:i};
     }
     return null;
   }
@@ -210,7 +212,7 @@
       controlCard.dataset.side=control.side==="BUY"?"buy":control.side==="SELL"?"sell":"neutral";
       $("mentorControl").textContent=control.side==="BUY"?"BUYERS IN CONTROL":control.side==="SELL"?"SELLERS IN CONTROL":"BALANCED / UNCLEAR";
       $("mentorControlNote").textContent=control.detail+" This describes pressure, not a guaranteed trade."
-      const mss=sweep?findMss(d5,sweep):null,fvg=sweep?findFvg(d5,sweep.side):null,range15=all["15min"].slice(-20);
+      const mss=sweep?findMss(d5,sweep):null,fvg=sweep?findFvg(d5,sweep.side,sweep.index):null,range15=all["15min"].slice(-20);
       const hi=Math.max(...range15.map(c=>c.high)),lo=Math.min(...range15.map(c=>c.low)),mid=(hi+lo)/2;
       const zone=last.close>=mid?"PREMIUM":"DISCOUNT";
       const atr5=atr(d5),reasons=[];
@@ -222,7 +224,15 @@
       // Always show the clearest directional call when 5M control is decisive.
       // Keep entry readiness separate: a BUY/SELL bias is not permission to chase price.
       let decision="WAIT",tone="wait",explanation="No side has enough evidence yet. Wait for clearer market control.";
-      if(control.side==="BUY"){
+      const higherBullish=b4==="BULLISH"||b1==="BULLISH";
+      const higherBearish=b4==="BEARISH"||b1==="BEARISH";
+      if(control.side==="BUY"&&higherBearish&&b15!=="BULLISH"){
+        decision="BULLISH RETRACEMENT";tone="wait";
+        explanation="5M buyers are showing short-term pressure, but the 4H/1H context is bearish. Treat this as a possible retracement, not a BUY signal. Wait for higher-timeframe alignment and a confirmed 5M setup.";
+      }else if(control.side==="SELL"&&higherBullish&&b15!=="BEARISH"){
+        decision="BEARISH PULLBACK";tone="wait";
+        explanation="5M sellers are showing short-term pressure, but the 4H/1H context is bullish. This may be only a pullback. Do not treat it as a SELL signal; wait for the bullish context to fail and for a confirmed 5M setup.";
+      }else if(control.side==="BUY"){
         decision="BUY BIAS";tone="buy";
         explanation="Buyers currently have the stronger 5M pressure. Look for a pullback and bullish confirmation; do not buy an extended candle.";
       }else if(control.side==="SELL"){
