@@ -283,6 +283,32 @@ function normalizeClosedCandles(values) {
   return clean;
 }
 
+// Twelve Data candle labels are wall-clock times in the provider's exchange timezone.
+// Convert that wall-clock time to a real instant, then display it in Lagos time.
+function providerCandleTimeInLagos(value, sourceTimeZone) {
+  const match = String(value || "").match(/^(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2})(?::(\\d{2}))?/);
+  if (!match) return String(value || "timestamp unavailable");
+  const [year, month, day, hour, minute, second = 0] = match.slice(1).map(Number);
+  const zone = sourceTimeZone || "UTC";
+  try {
+    let instant = Date.UTC(year, month - 1, day, hour, minute, second);
+    for (let i = 0; i < 3; i++) {
+      const shown = new Intl.DateTimeFormat("en-GB", {
+        timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+      }).formatToParts(new Date(instant));
+      const get = type => Number(shown.find(part => part.type === type)?.value);
+      const represented = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+      instant += Date.UTC(year, month - 1, day, hour, minute, second) - represented;
+    }
+    return new Intl.DateTimeFormat("en-NG", {
+      timeZone: "Africa/Lagos", dateStyle: "medium", timeStyle: "short", hourCycle: "h23"
+    }).format(new Date(instant)) + " (Lagos time)";
+  } catch (_) {
+    return String(value) + " (" + zone + " provider time)";
+  }
+}
+
 async function loadMarketData() {
   const requestId = ++marketRequestNumber;
 
@@ -327,7 +353,7 @@ async function loadMarketData() {
 
     setStatus("Market Data Connected");
 
-    setText("priceDescription", "Last completed Twelve Data candle · " + (candles[candles.length - 1]?.datetime || "timestamp unavailable"));
+    setText("priceDescription", "Last completed Twelve Data candle · " + providerCandleTimeInLagos(candles[candles.length - 1]?.datetime, data.exchangeTimezone));
 
     analyzeMarket();
 
