@@ -187,6 +187,22 @@
     }
     return null;
   }
+  // A sweep + MSS + FVG is only a developing idea. Require a later
+  // completed-candle return into the gap and a directional rejection.
+  function confirmFvgRetest(data,fvg,side,atrValue){
+    if(!fvg||!Number.isFinite(atrValue)||atrValue<=0)return{confirmed:false,reason:"No valid FVG/ATR for retest confirmation."};
+    const i=data.length-1,c=data[i],zoneMid=(fvg.low+fvg.high)/2,range=c.high-c.low;
+    if(i<=fvg.index)return{confirmed:false,reason:"FVG has not yet had a later candle retest."};
+    if(!(c.low<=fvg.high&&c.high>=fvg.low))return{confirmed:false,reason:"Price has not returned to the FVG zone."};
+    if(range<=0||range>atrValue*1.8)return{confirmed:false,reason:"Retest candle is too wide or indecisive."};
+    const body=Math.abs(c.close-c.open),bodyRatio=body/range,closeLocation=(c.close-c.low)/range;
+    const directional=side==="BUY"
+      ? c.close>c.open&&closeLocation>=0.65
+      : c.close<c.open&&closeLocation<=0.35;
+    if(!directional||bodyRatio<0.4)return{confirmed:false,reason:"FVG retest lacks a strong directional rejection candle."};
+    if(Math.abs(c.close-zoneMid)>atrValue*1.25)return{confirmed:false,reason:"Price has moved too far from the FVG; avoid chasing."};
+    return{confirmed:true,reason:"Completed 5M candle retested the FVG and rejected in the setup direction."};
+  }
   function renderFrame(key,value,note){
     const el=$("mentor"+key);if(el)el.textContent=value;
     const sub=$("mentor"+key+"Note");if(sub)sub.textContent=note;
@@ -216,11 +232,14 @@
       const hi=Math.max(...range15.map(c=>c.high)),lo=Math.min(...range15.map(c=>c.low)),mid=(hi+lo)/2;
       const zone=last.close>=mid?"PREMIUM":"DISCOUNT";
       const atr5=atr(d5),reasons=[];
+      const side=sweep?.side;
+      const retest=side&&fvg?confirmFvgRetest(d5,fvg,side,atr5):{confirmed:false,reason:"Waiting for sweep, MSS and FVG before retest can be assessed."};
       reasons.push("4H "+b4+" · 1H "+b1+" · 15M "+b15+".");
       reasons.push("15M price is in "+zone+" half of its recent 20-candle range.");
       reasons.push(sweep?sweep.description:"No recent 5M liquidity sweep confirmed.");
       reasons.push(mss ? mss.side+" 5M market-structure shift: close broke a prior confirmed swing." : "No 5M market-structure shift confirmed after a sweep.");
-      reasons.push(fvg?(fvg.side?fvg.side+" FVG detected.":"5M fair value gap detected."):"No recent 5M FVG found in the scan window.");
+      reasons.push(fvg?(side+" 5M FVG detected.":"5M fair value gap detected."):"No recent 5M FVG found in the scan window.");
+      reasons.push(retest.reason);
       // Always show the clearest directional call when 5M control is decisive.
       // Keep entry readiness separate: a BUY/SELL bias is not permission to chase price.
       let decision="WAIT",tone="wait",explanation="No side has enough evidence yet. Wait for clearer market control.";
@@ -233,19 +252,18 @@
         decision="BEARISH PULLBACK";tone="wait";
         explanation="5M sellers are showing short-term pressure, but the 4H/1H context is bullish. This may be only a pullback. Do not treat it as a SELL signal; wait for the bullish context to fail and for a confirmed 5M setup.";
       }else if(control.side==="BUY"){
-        decision="BUY BIAS";tone="buy";
+        decision="BUY WATCH";tone="wait";
         explanation="Buyers currently have the stronger 5M pressure. Look for a pullback and bullish confirmation; do not buy an extended candle.";
       }else if(control.side==="SELL"){
-        decision="SELL BIAS";tone="sell";
+        decision="SELL WATCH";tone="wait";
         explanation="Sellers currently have the stronger 5M pressure. Look for a retest and bearish confirmation; do not sell an extended candle.";
       }
-      const side=sweep?.side;
       const higherOpposes=(side==="BUY"&&(b4==="BEARISH"||b1==="BEARISH"))||(side==="SELL"&&(b4==="BULLISH"||b1==="BULLISH"));
       const setupOpposes=(side==="BUY"&&b15==="BEARISH")||(side==="SELL"&&b15==="BULLISH");
       const correctHalf=(side==="BUY"?last.close<=mid:last.close>=mid);
-      if(sweep&&mss&&fvg&&mss.side===side&&!higherOpposes&&!setupOpposes&&correctHalf){
-        decision=side+" SETUP DEVELOPING";tone=side==="BUY"?"buy":"sell";
-        explanation="ICT-inspired conditions are aligned on the completed 5M candles. This is a setup to monitor, not an automatic entry: wait for price to retrace into the FVG and confirm rejection on a newly closed 5M candle.";
+      if(sweep&&mss&&fvg&&mss.side===side&&!higherOpposes&&!setupOpposes&&correctHalf&&retest.confirmed){
+        decision=side+" ENTRY CONFIRMED";tone=side==="BUY"?"buy":"sell";
+        explanation="A liquidity sweep, 5M structure shift, post-sweep FVG, aligned higher-timeframe context and completed-candle FVG rejection are present. This is the strongest rule-based entry confirmation PIPORA can identify; it is still not a guarantee. Check spread, news and broker execution before risking money.";
         const entryLow=fvg.low,entryHigh=fvg.high,entry=(entryLow+entryHigh)/2;
         const stop=side==="BUY"?sweep.extreme-(atr5||0)*0.15:sweep.extreme+(atr5||0)*0.15;
         const risk=Math.abs(entry-stop),target=side==="BUY"?entry+2*risk:entry-2*risk;
@@ -254,6 +272,8 @@
         $("mentorTarget").textContent=fmt(target,digitsFor(market))+" (2R reference)";
       }else if(sweep&&mss&&fvg&&(higherOpposes||setupOpposes)){
         explanation="A 5M pattern appeared, but the higher-timeframe or 15M context conflicts. Treat it as a countertrend idea and stand aside until context improves.";
+      }else if(sweep&&mss&&fvg&&!retest.confirmed){
+        explanation="The sweep, structure shift and FVG are present, but entry confirmation is missing: "+retest.reason+" Keep this on watch; do not enter yet.";
       }else if(sweep&&mss&&!fvg){
         explanation="A liquidity sweep and possible 5M structure shift are present, but no recent fair value gap was found. Wait for a clearer retracement area.";
       }
@@ -272,7 +292,7 @@
       }
       $("mentorVerdict").dataset.tone=tone;$("mentorDecision").textContent=decision;$("mentorExplanation").textContent=explanation;
       const list=$("mentorReasons");reasons.forEach(reason=>{const li=document.createElement("li");li.textContent=reason;list.appendChild(li);});
-      $("mentorUpdated").textContent="Scanned "+market+" · "+new Date().toLocaleString("en-NG",{timeZone:"Africa/Lagos"})+" · only completed candles used. Spread, news and broker execution still need checking.";
+      $("mentorUpdated").textContent="Scanned "+market+" · "+new Date().toLocaleString("en-NG",{timeZone:"Africa/Lagos"})+" · closed candles only · BUY/SELL only after sweep + MSS + FVG retest rejection. Spread, news and broker execution still need checking.";
       state.lastMarket=market;
     }catch(error){
       $("mentorVerdict").dataset.tone="wait";$("mentorDecision").textContent="SCAN INCOMPLETE";$("mentorExplanation").textContent=error.message+" No setup decision is available.";
@@ -286,5 +306,7 @@
     const observer=new MutationObserver(()=>{if($("market")?.classList.contains("active")&&state.lastMarket!==((window.getPiporaSelectedMarket ? window.getPiporaSelectedMarket() : "XAUUSD"))&&!state.running)scan();});
     const page=$("market");if(page)observer.observe(page,{attributes:true,attributeFilter:["class"]});
     setTimeout(()=>{if($("market")?.classList.contains("active"))scan();},1200);
+    // Refresh the selected market periodically while the app is open.
+    setInterval(()=>{if(document.visibilityState==="visible"&&$("market")?.classList.contains("active")&&!state.running)scan();},60000);
   });
 })();
