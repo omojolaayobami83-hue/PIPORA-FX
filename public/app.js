@@ -289,7 +289,8 @@ function providerCandleTimeInLagos(value, sourceTimeZone) {
   const match = String(value || "").match(/^(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2})(?::(\\d{2}))?/);
   if (!match) return String(value || "timestamp unavailable");
   const [year, month, day, hour, minute, second = 0] = match.slice(1).map(Number);
-  const zone = sourceTimeZone || "UTC";
+  if (!sourceTimeZone) return String(value) + " (provider timezone unavailable)";
+  const zone = sourceTimeZone;
   try {
     let instant = Date.UTC(year, month - 1, day, hour, minute, second);
     for (let i = 0; i < 3; i++) {
