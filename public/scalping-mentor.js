@@ -240,24 +240,11 @@
       reasons.push(mss ? mss.side+" 5M market-structure shift: close broke a prior confirmed swing." : "No 5M market-structure shift confirmed after a sweep.");
       reasons.push(fvg?(side+" 5M FVG detected."):"No recent 5M FVG found in the scan window.");
       reasons.push(retest.reason);
-      // Always show the clearest directional call when 5M control is decisive.
-      // Keep entry readiness separate: a BUY/SELL bias is not permission to chase price.
-      let decision="WAIT",tone="wait",explanation="No side has enough evidence yet. Wait for clearer market control.";
+      // One authoritative verdict: BUY or SELL only after every required
+      // condition passes. Directional pressure alone never becomes an entry.
+      let decision="WAIT",tone="wait",explanation="No complete setup yet. Wait for confirmation; do not force a trade.";
       const higherBullish=b4==="BULLISH"||b1==="BULLISH";
       const higherBearish=b4==="BEARISH"||b1==="BEARISH";
-      if(control.side==="BUY"&&higherBearish&&b15!=="BULLISH"){
-        decision="BULLISH RETRACEMENT";tone="wait";
-        explanation="5M buyers are showing short-term pressure, but the 4H/1H context is bearish. Treat this as a possible retracement, not a BUY signal. Wait for higher-timeframe alignment and a confirmed 5M setup.";
-      }else if(control.side==="SELL"&&higherBullish&&b15!=="BEARISH"){
-        decision="BEARISH PULLBACK";tone="wait";
-        explanation="5M sellers are showing short-term pressure, but the 4H/1H context is bullish. This may be only a pullback. Do not treat it as a SELL signal; wait for the bullish context to fail and for a confirmed 5M setup.";
-      }else if(control.side==="BUY"){
-        decision="BUY WATCH";tone="wait";
-        explanation="Buyers currently have the stronger 5M pressure. Look for a pullback and bullish confirmation; do not buy an extended candle.";
-      }else if(control.side==="SELL"){
-        decision="SELL WATCH";tone="wait";
-        explanation="Sellers currently have the stronger 5M pressure. Look for a retest and bearish confirmation; do not sell an extended candle.";
-      }
       const higherOpposes=(side==="BUY"&&(b4==="BEARISH"||b1==="BEARISH"))||(side==="SELL"&&(b4==="BULLISH"||b1==="BULLISH"));
       const setupOpposes=(side==="BUY"&&b15==="BEARISH")||(side==="SELL"&&b15==="BULLISH");
       const correctHalf=(side==="BUY"?last.close<=mid:last.close>=mid);
@@ -269,7 +256,7 @@
       const riskWithinBounds=Number.isFinite(candidateRisk)&&atr5>0&&candidateRisk>=atr5*0.1&&candidateRisk<=atr5*2.5;
       const levelsValid=Boolean(fvg&&sweep&&Number.isFinite(candidateEntry)&&Number.isFinite(candidateStop)&&stopOnCorrectSide&&riskWithinBounds);
       if(sweep&&mss&&fvg&&mss.side===side&&!higherOpposes&&!setupOpposes&&correctHalf&&retest.confirmed&&levelsValid){
-        decision=side+" ENTRY CONFIRMED";tone=side==="BUY"?"buy":"sell";
+        decision=side;tone=side==="BUY"?"buy":"sell";
         explanation="A liquidity sweep, 5M structure shift, post-sweep FVG, aligned higher-timeframe context and completed-candle FVG rejection are present. Stop distance also passed PIPORA's volatility and direction checks. This is not a guarantee; check spread, news and broker execution.";
         const entryLow=fvg.low,entryHigh=fvg.high,entry=candidateEntry;
         const stop=candidateStop,risk=candidateRisk,target=side==="BUY"?entry+2*risk:entry-2*risk;
@@ -277,7 +264,7 @@
         $("mentorStop").textContent=fmt(stop,digitsFor(market));
         $("mentorTarget").textContent=fmt(target,digitsFor(market))+" (2R reference)";
       }else if(sweep&&mss&&fvg&&retest.confirmed&&!levelsValid){
-        decision="WAIT — INVALID RISK LEVELS";tone="wait";
+        decision="WAIT";tone="wait";
         explanation="The pattern appeared, but the proposed stop is on the wrong side of the entry or its distance is outside PIPORA's volatility limits. No entry or target is provided.";
       }else if(sweep&&mss&&fvg&&(higherOpposes||setupOpposes)){
         explanation="A 5M pattern appeared, but the higher-timeframe or 15M context conflicts. Treat it as a countertrend idea and stand aside until context improves.";
@@ -290,21 +277,21 @@
       if(sweep&&side==="SELL"&&!correctHalf)reasons.push("Caution: bearish idea is not in the 15M premium half.");
       const entryCard=$("mentorEntryCard");
       if(decision.startsWith("BUY")){
-        entryCard.dataset.side="buy";$("mentorEntryStatus").textContent=decision.includes("CONFIRMED")?"BUY ENTRY CONFIRMED":"BUY WATCH — NO ENTRY";
-        $("mentorEntryNote").textContent=decision.includes("CONFIRMED")?"5M FVG retest rejection is confirmed on a closed candle. Verify spread, news and risk.":"Directional pressure exists, but the full entry trigger is not confirmed. Wait; do not chase.";
+        entryCard.dataset.side="buy";$("mentorEntryStatus").textContent=decision==="BUY"?"BUY SETUP CONFIRMED":"WAIT — NO ENTRY";
+        $("mentorEntryNote").textContent=decision==="BUY"?"5M sweep, structure shift and FVG retest are confirmed on closed candles. Check spread, news and risk before deciding.":"Directional pressure alone is not an entry. Wait for the full setup; do not chase.";
       }else if(decision.startsWith("SELL")){
-        entryCard.dataset.side="sell";$("mentorEntryStatus").textContent=decision.includes("CONFIRMED")?"SELL ENTRY CONFIRMED":"SELL WATCH — NO ENTRY";
-        $("mentorEntryNote").textContent=decision.includes("CONFIRMED")?"5M FVG retest rejection is confirmed on a closed candle. Verify spread, news and risk.":"Directional pressure exists, but the full entry trigger is not confirmed. Wait; do not chase.";
+        entryCard.dataset.side="sell";$("mentorEntryStatus").textContent=decision==="SELL"?"SELL SETUP CONFIRMED":"WAIT — NO ENTRY";
+        $("mentorEntryNote").textContent=decision==="SELL"?"5M sweep, structure shift and FVG retest are confirmed on closed candles. Check spread, news and risk before deciding.":"Directional pressure alone is not an entry. Wait for the full setup; do not chase.";
       }else{
         entryCard.dataset.side="neutral";$("mentorEntryStatus").textContent=control.side==="BUY"?"WAIT — BULLISH BIAS":control.side==="SELL"?"WAIT — BEARISH BIAS":"WAIT — NO CLEAR EDGE";
         $("mentorEntryNote").textContent=control.side==="BUY"?"Buyers have pressure, but entry confirmation is not ready. Avoid chasing price.":control.side==="SELL"?"Sellers have pressure, but entry confirmation is not ready. Avoid chasing price.":"No clean directional edge and entry confirmation yet.";
       }
       $("mentorVerdict").dataset.tone=tone;$("mentorDecision").textContent=decision;$("mentorExplanation").textContent=explanation;
       const list=$("mentorReasons");reasons.forEach(reason=>{const li=document.createElement("li");li.textContent=reason;list.appendChild(li);});
-      $("mentorUpdated").textContent="Scanned "+market+" · "+new Date().toLocaleString("en-NG",{timeZone:"Africa/Lagos"})+" · closed candles only · BUY/SELL only after sweep + MSS + FVG retest rejection. Spread, news and broker execution still need checking.";
+      $("mentorUpdated").textContent="Scanned "+market+" · "+new Date().toLocaleString("en-NG",{timeZone:"Africa/Lagos"})+" · closed candles only · BUY/SELL only after sweep + MSS + FVG retest rejection and valid risk levels. Spread, news and broker execution still need checking.";
       state.lastMarket=market;
     }catch(error){
-      $("mentorVerdict").dataset.tone="wait";$("mentorDecision").textContent="SCAN INCOMPLETE";$("mentorExplanation").textContent=error.message+" No setup decision is available.";
+      $("mentorVerdict").dataset.tone="wait";$("mentorDecision").textContent="WAIT";$("mentorExplanation").textContent=error.message+" No setup decision is available.";
       const li=document.createElement("li");li.textContent="Data incomplete; no BUY or SELL setup can be assessed."; $("mentorReasons").replaceChildren(li);
       ["4h","1h","15min","5min"].forEach(tf=>renderFrame(tf,"—","Data unavailable"));
     }finally{state.running=false;if(button){button.disabled=false;button.textContent="Scan this market";}}
