@@ -233,6 +233,8 @@ app.get("/api/markets", (_req, res) => res.json({ markets: SYMBOLS }));
 app.get("/api/price", async (req, res) => {
   const market = String(req.query.market || "XAUUSD").toUpperCase();
   const interval = String(req.query.interval || "15min");
+  const requestedOutputsize = Number.parseInt(String(req.query.outputsize || "100"), 10);
+  const outputsize = Number.isInteger(requestedOutputsize) ? Math.max(50, Math.min(500, requestedOutputsize)) : 100;
   if (!SYMBOLS[market]) return res.status(400).json({ error: "Unsupported market." });
   if (!INTERVALS.has(interval)) return res.status(400).json({ error: "Unsupported timeframe." });
 
@@ -261,7 +263,7 @@ app.get("/api/price", async (req, res) => {
     const url = new URL("https://api.twelvedata.com/time_series");
     url.searchParams.set("symbol", SYMBOLS[market]);
     url.searchParams.set("interval", interval);
-    url.searchParams.set("outputsize", "100");
+    url.searchParams.set("outputsize", String(outputsize));
     url.searchParams.set("apikey", API_KEY);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
