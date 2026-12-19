@@ -235,6 +235,7 @@
       const side=sweep?.side;
       const retest=side&&fvg?confirmFvgRetest(d5,fvg,side,atr5):{confirmed:false,reason:"Waiting for sweep, MSS and FVG before retest can be assessed."};
       reasons.push("4H "+b4+" · 1H "+b1+" · 15M "+b15+".");
+      reasons.push("5M control: "+control.side+" (score "+control.score.toFixed(2)+").");
       reasons.push("15M price is in "+zone+" half of its recent 20-candle range.");
       reasons.push(sweep?sweep.description:"No recent 5M liquidity sweep confirmed.");
       reasons.push(mss ? mss.side+" 5M market-structure shift: close broke a prior confirmed swing." : "No 5M market-structure shift confirmed after a sweep.");
@@ -246,6 +247,8 @@
       const higherBullish=b4==="BULLISH"||b1==="BULLISH";
       const higherBearish=b4==="BEARISH"||b1==="BEARISH";
       const higherOpposes=(side==="BUY"&&(b4==="BEARISH"||b1==="BEARISH"))||(side==="SELL"&&(b4==="BULLISH"||b1==="BULLISH"));
+      const higherAgrees=(side==="BUY"?(b4==="BULLISH"||b1==="BULLISH"):(b4==="BEARISH"||b1==="BEARISH"));
+      const controlAgrees=Boolean(side&&control.side===side);
       const setupOpposes=(side==="BUY"&&b15==="BEARISH")||(side==="SELL"&&b15==="BULLISH");
       const correctHalf=(side==="BUY"?last.close<=mid:last.close>=mid);
       const candidateEntry=fvg?(fvg.low+fvg.high)/2:NaN;
@@ -255,7 +258,7 @@
       const stopOnCorrectSide=side==="BUY"?candidateStop<fvg?.low:candidateStop>fvg?.high;
       const riskWithinBounds=Number.isFinite(candidateRisk)&&atr5>0&&candidateRisk>=atr5*0.1&&candidateRisk<=atr5*2.5;
       const levelsValid=Boolean(fvg&&sweep&&Number.isFinite(candidateEntry)&&Number.isFinite(candidateStop)&&stopOnCorrectSide&&riskWithinBounds);
-      if(sweep&&mss&&fvg&&mss.side===side&&!higherOpposes&&!setupOpposes&&correctHalf&&retest.confirmed&&levelsValid){
+      if(sweep&&mss&&fvg&&mss.side===side&&higherAgrees&&!higherOpposes&&!setupOpposes&&controlAgrees&&correctHalf&&retest.confirmed&&levelsValid){
         decision=side;tone=side==="BUY"?"buy":"sell";
         explanation="A liquidity sweep, 5M structure shift, post-sweep FVG, aligned higher-timeframe context and completed-candle FVG rejection are present. Stop distance also passed PIPORA's volatility and direction checks. This is not a guarantee; check spread, news and broker execution.";
         const entryLow=fvg.low,entryHigh=fvg.high,entry=candidateEntry;
@@ -266,8 +269,8 @@
       }else if(sweep&&mss&&fvg&&retest.confirmed&&!levelsValid){
         decision="WAIT";tone="wait";
         explanation="The pattern appeared, but the proposed stop is on the wrong side of the entry or its distance is outside PIPORA's volatility limits. No entry or target is provided.";
-      }else if(sweep&&mss&&fvg&&(higherOpposes||setupOpposes)){
-        explanation="A 5M pattern appeared, but the higher-timeframe or 15M context conflicts. Treat it as a countertrend idea and stand aside until context improves.";
+      }else if(sweep&&mss&&fvg&&(!higherAgrees||higherOpposes||setupOpposes||!controlAgrees)){
+        explanation="A 5M pattern appeared, but it lacks clear 4H/1H directional support, 5M buyer/seller control agreement, or the 15M context conflicts. Wait for alignment; do not force the trade.";
       }else if(sweep&&mss&&fvg&&!retest.confirmed){
         explanation="The sweep, structure shift and FVG are present, but entry confirmation is missing: "+retest.reason+" Keep this on watch; do not enter yet.";
       }else if(sweep&&mss&&!fvg){
